@@ -9,6 +9,18 @@ func _init() -> void:
 	assert(main.state == "lobby")
 	main._select_char(1)
 	main._cycle_outfit()
+	for ci in range(3): # distinct character builds + all gun models
+		var parts = main._make_character(ci)
+		assert(parts["root"].get_child_count() > 8)
+		for wi in range(5):
+			main._build_gun(parts, wi)
+	main._toggle_quality() # Medium -> High
+	assert(main.quality_level == 2)
+	main._toggle_quality() # High -> Low
+	assert(main.quality_level == 0)
+	main._toggle_quality() # back to Medium
+	main._cycle_sensitivity()
+	assert(main.sensitivity > 1.0)
 	main._on_play()
 	await process_frame
 	assert(main.state == "waiting") # spawn-island waiting lobby

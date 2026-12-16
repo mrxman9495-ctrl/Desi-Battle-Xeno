@@ -13,7 +13,7 @@
 - **3D Lobby**: character on a podium in the village, drag to rotate, idle animation,
   emote button, character select (**RAFI / NILA / TANVIR**), outfit colour change,
   editable player name, level/XP/rank, coins & diamonds, Shop / Missions / Inventory /
-  Settings panels (Low/High graphics toggle — Low = shadows off for low-end phones).
+  Settings panels (**Low/Medium/High graphics** — resolution scale + shadows + glow/MSAA — and **camera sensitivity** 0.6–1.8x).
 - **Match (20 players)**: you + 19 named AI bots that roam, move to the safe zone,
   shoot you, and fight each other. Kill feed, alive counter, victory (BOOYAH) /
   defeat screens with coin rewards, Play Again / Lobby.
@@ -47,8 +47,23 @@
 - **Desktop controls**: WASD/arrows move, Shift run, Space jump, C crouch,
   hold Right Mouse = aim + look, Left Mouse = fire, R reload, 1–5/Q weapon,
   F Desi Wall, G grenade, Esc lobby.
-- **Performance**: GL Compatibility renderer, low-poly primitives, no textures,
-  shadows off by default (Low). Target: 30 FPS on low-end Android (e.g. Galaxy A07 class).
+- **Graphics upgrade**: procedural noise textures (grass/paddy/dirt roads), animated
+  shiny water (river + pond + lily pads), richer sky/sun/fog, filmic tonemap +
+  glow + colour adjustment, per-object colour variation, house detail (frames,
+  glassy windows, porch, foundation, roof ridge), layered tree canopies and
+  bamboo tufts, crop rows in the paddy fields.
+- **Characters (original, Free Fire-inspired style)**: human proportions with
+  rounded capsule limbs, layered jacket + tee + backpack, sneakers, face/eyes/
+  brows; **RAFI** = spiky hair + backwards cap, **NILA** = long hair + ponytail +
+  headband, **TANVIR** = hood + face mask. Detailed per-weapon gun models
+  (barrel, stock, magazine, sights, sniper scope/bipod) that change on switch.
+- **Smooth controls**: input acceleration/deceleration smoothing, camera target
+  smoothing with sensitivity setting, dynamic floating joystick with deadzone +
+  rescaled output, hold-to-fire with recoil kick, slight aim assist toward bots
+  near the crosshair, sprint FOV kick, subtle head-bob and landing dip.
+- **Performance**: GL Compatibility renderer, low-poly primitives, 60 FPS cap,
+  Medium quality by default (88% resolution scale, soft shadows). Low = 72% scale,
+  shadows/glow off for Galaxy A07-class phones; High = full res + MSAA. 60 FPS target.
 
 ## Project structure
 

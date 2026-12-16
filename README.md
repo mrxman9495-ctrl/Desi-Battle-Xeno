@@ -17,17 +17,32 @@
 - **Match (20 players)**: you + 19 named AI bots that roam, move to the safe zone,
   shoot you, and fight each other. Kill feed, alive counter, victory (BOOYAH) /
   defeat screens with coin rewards, Play Again / Lobby.
-- **Bangladesh village map**: tin-roof houses, paddy fields, river + bridge, pond,
-  bamboo clusters, trees, market stalls, haystacks, dirt roads, boundary fence.
-- **Combat**: TPS camera, aim zoom, 2 weapons (Desi Rifle auto / Gram Shotgun pellets),
-  reload, weapon switch, tracers, hitmarker, health + armor.
-- **Loot**: Medkit, Armor, Ammo, Weapon pickups (36 per match, labelled, spin/bob).
+- **Bangladesh village map (bigger, 150×150 m)**: 20 varied houses (half enterable
+  with door gaps + furniture), school landmark, 2 watchtowers, brick walls, crate
+  stacks, sandbag cover, paddy fields, river + bridge, pond, dense bamboo/trees,
+  market stalls, haystacks, extra dirt roads, boundary fence. Procedural sky + fog.
+- **Drop intro**: parachute spawn — you glide down into the village (bots hold fire
+  until you land), steer with movement keys/joystick.
+- **Combat**: TPS camera, aim zoom (per-weapon), **5 weapons** — Desi Rifle,
+  Gram Shotgun, Para SMG, Nodi Pistol, Haor Sniper (high damage, deep scope zoom) —
+  reload, weapon switch (1–5/Q), tracers, hitmarker, **hit-direction indicator**,
+  kill banner + particle kill effect, health + armor, **sprint with stamina**.
+- **Desi Wall** (F / WALL button): deployable glowing bamboo cover panel, like a
+  gloo wall but original. **Grenades** (G / GRENADE button): thrown with arc/bounce,
+  AoE explosion that damages bots (and you, if careless).
+- **Bot AI**: per-bot skill level (accuracy/damage/fire-rate), combat strafing,
+  reaction movement when hit, zone awareness, bot-vs-bot fights.
+- **Sound**: fully synthesized SFX (no audio files) — gunshots, sniper, hit/kill,
+  explosion, footsteps, pickup, wall deploy; bot shots get louder as they get closer.
+- **Loot**: Medkit, Armor, Ammo, random Weapon, Grenades, Desi Walls
+  (36 per match, labelled, spin/bob).
 - **Safe zone**: blue shrinking cylinder + minimap circle, outside-zone damage,
   bots also take zone damage and run inside.
 - **Mobile UI**: left virtual joystick, right-side drag camera, FIRE / AIM / JUMP /
-  CROUCH / RELOAD / WEAPON buttons, minimap with player/bot/zone dots.
+  CROUCH / RELOAD / WEAPON / WALL / GRENADE / SPRINT buttons, minimap with player/bot/zone dots.
 - **Desktop controls**: WASD/arrows move, Shift run, Space jump, C crouch,
-  hold Right Mouse = aim + look, Left Mouse = fire, R reload, 1/2/Q weapon, Esc lobby.
+  hold Right Mouse = aim + look, Left Mouse = fire, R reload, 1–5/Q weapon,
+  F Desi Wall, G grenade, Esc lobby.
 - **Performance**: GL Compatibility renderer, low-poly primitives, no textures,
   shadows off by default (Low). Target: 30 FPS on low-end Android (e.g. Galaxy A07 class).
 
@@ -80,7 +95,7 @@ godot --headless --path . -s tests/sim_test.gd   # prints SIM_TEST_OK
 
 ## Roadmap (not done yet)
 
-- Phase 6 polish: real character models/animations, sounds, lobby background import,
+- Phase 6 polish: real character models/animations, recorded sounds/music, lobby background import,
   profile picture picker, persistent save (coins/XP), graphics quality scaling.
 - Phase 7: online multiplayer architecture (server-authoritative, needs hosting + accounts).
 

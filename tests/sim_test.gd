@@ -29,5 +29,20 @@ func _init() -> void:
 	main._finish_reload()
 	main._switch_weapon()
 	main._shoot()
+	# New systems: all 5 weapons, Desi Wall, grenade, drop landing
+	for wi in range(5):
+		main.weapon_idx = wi
+		main.fire_cooldown = 0.0
+		main._shoot()
+	main.dropping = false
+	var walls_before = main.desi_walls
+	main._deploy_wall()
+	assert(main.desi_walls == walls_before - 1)
+	var gren_before = main.grenades
+	main._throw_grenade()
+	assert(main.grenades == gren_before - 1)
+	for i in range(140):
+		main._process(1.0 / 60.0)
+	assert(main.projectiles.is_empty())
 	print("SIM_TEST_OK state=", main.state, " alive_bots=", main._alive_bots(), " kills=", main.kills, " hp=", main.player_hp, " zone=", main.zone_radius)
 	quit(0)

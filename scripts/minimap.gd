@@ -1,6 +1,6 @@
 extends Control
 ## Simple minimap: draws arena, safe zone, player (white) and bots (red).
-var arena_half := 60.0
+var arena_half := 75.0
 var player_pos := Vector3.ZERO
 var zone_center := Vector3.ZERO
 var zone_radius := 80.0

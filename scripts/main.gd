@@ -7,7 +7,7 @@ extends Node3D
 const MinimapScript := preload("res://scripts/minimap.gd")
 const JoystickScript := preload("res://scripts/joystick.gd")
 
-const ARENA_HALF := 60.0
+const ARENA_HALF := 75.0
 const BOT_COUNT := 19
 const GRAVITY := 22.0
 
@@ -19,8 +19,11 @@ const CHARACTERS := [
 const BOT_NAMES := ["Arif", "Sumon", "Rasel", "Mamun", "Shakib", "Naim", "Fahim", "Rakib", "Imran", "Sabbir", "Hasan", "Mehedi", "Rubel", "Jahid", "Tareq", "Biplob", "Kamal", "Roni", "Sagor"]
 const OUTFIT_COLORS := [Color(0.1, 0.55, 0.25), Color(0.85, 0.45, 0.05), Color(0.55, 0.1, 0.65), Color(0.05, 0.6, 0.65), Color(0.8, 0.1, 0.1)]
 const WEAPONS := [
-	{"name": "Desi Rifle", "damage": 16.0, "rate": 0.14, "mag": 30, "range": 90.0, "pellets": 1, "spread": 0.012},
-	{"name": "Gram Shotgun", "damage": 11.0, "rate": 0.85, "mag": 6, "range": 32.0, "pellets": 6, "spread": 0.05},
+	{"name": "Desi Rifle", "damage": 16.0, "rate": 0.14, "mag": 30, "range": 110.0, "pellets": 1, "spread": 0.012, "zoom": 46.0},
+	{"name": "Gram Shotgun", "damage": 11.0, "rate": 0.85, "mag": 6, "range": 36.0, "pellets": 7, "spread": 0.055, "zoom": 50.0},
+	{"name": "Para SMG", "damage": 10.0, "rate": 0.07, "mag": 40, "range": 70.0, "pellets": 1, "spread": 0.03, "zoom": 48.0},
+	{"name": "Nodi Pistol", "damage": 22.0, "rate": 0.32, "mag": 12, "range": 80.0, "pellets": 1, "spread": 0.008, "zoom": 44.0},
+	{"name": "Haor Sniper", "damage": 72.0, "rate": 1.5, "mag": 5, "range": 220.0, "pellets": 1, "spread": 0.001, "zoom": 24.0},
 ]
 
 var rng := RandomNumberGenerator.new()
@@ -49,7 +52,21 @@ var cam_pitch := -0.18
 var aiming := false
 var crouching := false
 var weapon_idx := 0
-var ammo_in_mag := [30, 6]
+var ammo_in_mag := [30, 6, 40, 12, 5]
+var sprinting := false
+var stamina := 100.0
+var grenades := 2
+var desi_walls := 3
+var dropping := false
+var drop_speed := 7.0
+var parachute: Node3D
+var projectiles: Array = []
+var effects: Array = []
+var deployed_walls: Array = []
+var step_timer := 0.0
+var audio_players: Array = []
+var audio_idx := 0
+var sfx := {}
 var reserve_ammo := 90
 var fire_cooldown := 0.0
 var reload_timer := 0.0
@@ -62,8 +79,8 @@ var loot: Array = [] # dicts: node, kind, amount
 var obstacles: Array = [] # Rect2 in XZ for bot avoidance
 var tracers: Array = []
 var zone_center := Vector3.ZERO
-var zone_radius := 85.0
-var zone_target_radius := 85.0
+var zone_radius := 105.0
+var zone_target_radius := 105.0
 var zone_timer := 0.0
 var match_time := 0.0
 var feed_lines: Array = []
@@ -88,6 +105,10 @@ var joystick: Control
 var end_panel: PanelContainer
 var end_label: Label
 var lobby_status: Label
+var kill_banner: Label
+var hit_dir_label: Label
+var hit_dir_timer := 0.0
+var status_label: Label
 
 func _ready() -> void:
 	rng.randomize()
@@ -99,14 +120,24 @@ func _ready() -> void:
 func _setup_environment() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.45, 0.72, 0.92)
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.18, 0.45, 0.85)
+	sky_mat.sky_horizon_color = Color(0.72, 0.86, 0.95)
+	sky_mat.ground_bottom_color = Color(0.2, 0.35, 0.18)
+	sky_mat.ground_horizon_color = Color(0.65, 0.78, 0.72)
+	sky_mat.sun_angle_max = 18.0
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.75, 0.82, 0.9)
 	env.ambient_light_energy = 0.7
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.82, 0.92)
-	env.fog_density = 0.004
+	env.fog_density = 0.0028
+	env.volumetric_fog_enabled = false
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
@@ -116,8 +147,49 @@ func _setup_environment() -> void:
 	add_child(sun)
 	camera = Camera3D.new()
 	camera.fov = 62.0
-	camera.far = 260.0
+	camera.far = 340.0
+	_setup_audio()
 	add_child(camera)
+
+func _make_tone(freq: float, dur: float, noise_amt: float, vol: float) -> AudioStreamWAV:
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_8_BITS
+	stream.mix_rate = 22050
+	var frames := int(22050.0 * dur)
+	var data := PackedByteArray()
+	data.resize(frames)
+	for i in range(frames):
+		var t := float(i) / 22050.0
+		var env := exp(-t * (18.0 if noise_amt > 0.5 else 7.0))
+		var v := sin(TAU * freq * t) * (1.0 - noise_amt) + rng.randf_range(-1.0, 1.0) * noise_amt
+		data[i] = int(clampf(128.0 + v * env * vol * 110.0, 0.0, 255.0))
+	stream.data = data
+	return stream
+
+func _setup_audio() -> void:
+	sfx["shot"] = _make_tone(140.0, 0.16, 0.9, 0.9)
+	sfx["sniper"] = _make_tone(80.0, 0.35, 0.95, 1.0)
+	sfx["hit"] = _make_tone(880.0, 0.09, 0.1, 0.55)
+	sfx["kill"] = _make_tone(660.0, 0.28, 0.05, 0.7)
+	sfx["boom"] = _make_tone(55.0, 0.55, 1.0, 1.0)
+	sfx["step"] = _make_tone(95.0, 0.07, 0.65, 0.28)
+	sfx["pickup"] = _make_tone(990.0, 0.14, 0.05, 0.5)
+	sfx["wall"] = _make_tone(220.0, 0.18, 0.35, 0.65)
+	for i in range(8):
+		var ap := AudioStreamPlayer.new()
+		ap.bus = "Master"
+		add_child(ap)
+		audio_players.append(ap)
+
+func _play_sfx(kind: String, vol_db := -6.0) -> void:
+	if not sfx.has(kind) or audio_players.is_empty():
+		return
+	var ap: AudioStreamPlayer = audio_players[audio_idx % audio_players.size()]
+	audio_idx += 1
+	ap.stream = sfx[kind]
+	ap.volume_db = vol_db
+	ap.pitch_scale = rng.randf_range(0.94, 1.06)
+	ap.play()
 
 func mat(c: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -181,16 +253,20 @@ func _build_world() -> void:
 	for i in range(5):
 		for j in range(3):
 			var c := Color(0.45, 0.72, 0.2) if (i + j) % 2 == 0 else Color(0.72, 0.78, 0.3)
-			box(world, Vector3(-48 + i * 11, 0.03, 34 + j * 9), Vector3(10.4, 0.06, 8.4), c)
+			box(world, Vector3(-62 + i * 13, 0.03, 42 + j * 10), Vector3(10.4, 0.06, 8.4), c)
 	# Village roads (cross)
 	box(world, Vector3(0, 0.04, 0), Vector3(ARENA_HALF * 2, 0.08, 5), Color(0.45, 0.36, 0.25))
 	box(world, Vector3(0, 0.04, 0), Vector3(5, 0.08, ARENA_HALF * 2), Color(0.48, 0.38, 0.27))
+	box(world, Vector3(-34, 0.035, 0), Vector3(3.6, 0.07, ARENA_HALF * 2), Color(0.5, 0.4, 0.28))
+	box(world, Vector3(0, 0.035, -34), Vector3(ARENA_HALF * 2, 0.07, 3.6), Color(0.5, 0.4, 0.28))
+	var diag := box(world, Vector3(-20, 0.03, 28), Vector3(80, 0.06, 3.2), Color(0.47, 0.37, 0.26))
+	diag.rotation.y = 0.5
 	# River + pond + bridge
-	box(world, Vector3(38, 0.05, 0), Vector3(7, 0.1, ARENA_HALF * 2), Color(0.15, 0.45, 0.75))
-	cyl(world, Vector3(-38, 0.06, -34), 9.0, 0.12, Color(0.18, 0.5, 0.78))
-	box(world, Vector3(38, 0.35, 0), Vector3(9, 0.35, 4.5), Color(0.5, 0.35, 0.2), true)
+	box(world, Vector3(48, 0.05, 0), Vector3(7, 0.1, ARENA_HALF * 2), Color(0.15, 0.45, 0.75))
+	cyl(world, Vector3(-50, 0.06, -46), 11.0, 0.12, Color(0.18, 0.5, 0.78))
+	box(world, Vector3(48, 0.35, 0), Vector3(9, 0.35, 4.5), Color(0.5, 0.35, 0.2), true)
 	# Houses: walls + tin roof (prism approximated by rotated box pair)
-	var house_spots := [Vector2(-18, -16), Vector2(-30, 8), Vector2(-12, 20), Vector2(14, -22), Vector2(24, 14), Vector2(-44, -8), Vector2(12, 30), Vector2(-24, -38), Vector2(48, -30), Vector2(50, 26), Vector2(-50, 22), Vector2(20, -44)]
+	var house_spots := [Vector2(-18, -16), Vector2(-30, 8), Vector2(-12, 20), Vector2(14, -22), Vector2(24, 14), Vector2(-52, -8), Vector2(12, 34), Vector2(-24, -44), Vector2(62, -36), Vector2(63, 30), Vector2(-62, 26), Vector2(24, -54), Vector2(-58, -52), Vector2(-44, 48), Vector2(34, 52), Vector2(64, 58), Vector2(-66, 62), Vector2(18, -12), Vector2(-16, -58), Vector2(58, -62)]
 	var wall_colors := [Color(0.85, 0.75, 0.55), Color(0.75, 0.6, 0.45), Color(0.65, 0.75, 0.7), Color(0.85, 0.65, 0.6)]
 	for i in range(house_spots.size()):
 		_make_house(house_spots[i], wall_colors[i % wall_colors.size()], i)
@@ -202,9 +278,9 @@ func _build_world() -> void:
 		var canopy := box(world, p + Vector3(0, 2.1, 0), Vector3(3.2, 0.12, 2.4), Color(0.85, 0.3, 0.2) if i % 2 == 0 else Color(0.15, 0.55, 0.35))
 		canopy.rotation.y = -a
 	# Bamboo + trees
-	for i in range(70):
+	for i in range(130):
 		var p := Vector3(rng.randf_range(-ARENA_HALF, ARENA_HALF), 0, rng.randf_range(-ARENA_HALF, ARENA_HALF))
-		if absf(p.x) < 5.0 or absf(p.z) < 5.0 or absf(p.x - 38.0) < 6.0:
+		if absf(p.x) < 5.0 or absf(p.z) < 5.0 or absf(p.x - 48.0) < 6.0:
 			continue
 		if i % 3 == 0: # bamboo cluster
 			for k in range(3):
@@ -213,14 +289,34 @@ func _build_world() -> void:
 			cyl(world, p + Vector3(0, 1.4, 0), 0.28, 2.8, Color(0.4, 0.28, 0.16))
 			sphere(world, p + Vector3(0, 3.6, 0), rng.randf_range(1.4, 2.1), Color(0.16, 0.48, 0.2))
 	# Haystacks + crates (cover)
-	for i in range(16):
-		var p := Vector3(rng.randf_range(-52, 52), 0, rng.randf_range(-52, 52))
+	for i in range(42):
+		var p := Vector3(rng.randf_range(-68, 68), 0, rng.randf_range(-68, 68))
 		if i % 2 == 0:
 			cyl(world, p + Vector3(0, 0.9, 0), 1.3, 1.8, Color(0.82, 0.68, 0.3))
 		else:
 			box(world, p + Vector3(0, 0.7, 0), Vector3(1.4, 1.4, 1.4), Color(0.55, 0.4, 0.24), true)
+	# Brick walls, crate stacks and sandbag cover (combat cover)
+	for i in range(18):
+		var wp := Vector3(rng.randf_range(-66, 66), 0, rng.randf_range(-66, 66))
+		if absf(wp.x) < 6.0 or absf(wp.z) < 6.0:
+			continue
+		if i % 3 == 0:
+			var wall := box(world, wp + Vector3(0, 0.75, 0), Vector3(4.2, 1.5, 0.45), Color(0.62, 0.32, 0.24), true)
+			wall.rotation.y = rng.randf_range(0, PI)
+		elif i % 3 == 1:
+			box(world, wp + Vector3(0, 0.65, 0), Vector3(1.3, 1.3, 1.3), Color(0.5, 0.38, 0.22), true)
+			box(world, wp + Vector3(0.2, 1.85, 0), Vector3(1.1, 1.1, 1.1), Color(0.58, 0.44, 0.26), true)
+		else:
+			box(world, wp + Vector3(0, 0.45, 0), Vector3(2.8, 0.9, 0.9), Color(0.55, 0.52, 0.38), true)
+	_make_watchtower(Vector3(-8, 0, -28))
+	_make_watchtower(Vector3(30, 0, 38))
+	# School / union office landmark (bigger two-storey block)
+	box(world, Vector3(-38, 2.6, -24), Vector3(15, 5.2, 8), Color(0.82, 0.78, 0.68), true)
+	box(world, Vector3(-38, 5.5, -24), Vector3(16, 0.5, 9), Color(0.2, 0.45, 0.35))
+	for i in range(5):
+		box(world, Vector3(-44 + i * 3.0, 3.4, -19.95), Vector3(1.5, 1.6, 0.08), Color(0.14, 0.28, 0.4))
 	# Boundary fence posts
-	for i in range(-6, 7):
+	for i in range(-7, 8):
 		cyl(world, Vector3(i * 10, 0.8, -ARENA_HALF), 0.12, 1.6, Color(0.45, 0.32, 0.2))
 		cyl(world, Vector3(i * 10, 0.8, ARENA_HALF), 0.12, 1.6, Color(0.45, 0.32, 0.2))
 		cyl(world, Vector3(-ARENA_HALF, 0.8, i * 10), 0.12, 1.6, Color(0.45, 0.32, 0.2))
@@ -230,7 +326,19 @@ func _make_house(p: Vector2, wall: Color, idx: int) -> void:
 	var w := rng.randf_range(6.0, 9.0)
 	var d := rng.randf_range(5.0, 7.0)
 	var h := 3.2
-	box(world, Vector3(p.x, h * 0.5, p.y), Vector3(w, h, d), wall, true)
+	if idx % 2 == 0:
+		# Enterable house: 4 walls with a door gap in the front wall
+		box(world, Vector3(p.x, h * 0.5, p.y - d * 0.5), Vector3(w, h, 0.35), wall, true)
+		box(world, Vector3(p.x - w * 0.5, h * 0.5, p.y), Vector3(0.35, h, d), wall, true)
+		box(world, Vector3(p.x + w * 0.5, h * 0.5, p.y), Vector3(0.35, h, d), wall, true)
+		var seg := (w - 1.4) * 0.5
+		box(world, Vector3(p.x - 0.7 - seg * 0.5, h * 0.5, p.y + d * 0.5), Vector3(seg, h, 0.35), wall, true)
+		box(world, Vector3(p.x + 0.7 + seg * 0.5, h * 0.5, p.y + d * 0.5), Vector3(seg, h, 0.35), wall, true)
+		box(world, Vector3(p.x, 2.85, p.y + d * 0.5), Vector3(1.4, 0.7, 0.35), wall, true)
+		box(world, Vector3(p.x - w * 0.25, 0.45, p.y), Vector3(1.6, 0.9, 0.9), Color(0.5, 0.36, 0.22), true) # bed/table inside
+		box(world, Vector3(p.x + w * 0.28, 0.35, p.y - d * 0.2), Vector3(0.9, 0.7, 0.9), Color(0.55, 0.42, 0.25), true)
+	else:
+		box(world, Vector3(p.x, h * 0.5, p.y), Vector3(w, h, d), wall, true)
 	# Tin roof: two slanted slabs
 	for s in [-1.0, 1.0]:
 		var roof := box(world, Vector3(p.x, h + 0.85, p.y + s * d * 0.24), Vector3(w + 1.0, 0.14, d * 0.62), Color(0.55, 0.58, 0.62) if idx % 2 == 0 else Color(0.65, 0.3, 0.22))
@@ -239,6 +347,20 @@ func _make_house(p: Vector2, wall: Color, idx: int) -> void:
 	box(world, Vector3(p.x, 1.05, p.y + d * 0.5 + 0.03), Vector3(1.1, 2.1, 0.08), Color(0.3, 0.2, 0.12))
 	box(world, Vector3(p.x - w * 0.28, 1.9, p.y + d * 0.5 + 0.03), Vector3(1.0, 1.0, 0.08), Color(0.15, 0.25, 0.35))
 	box(world, Vector3(p.x + w * 0.28, 1.9, p.y + d * 0.5 + 0.03), Vector3(1.0, 1.0, 0.08), Color(0.15, 0.25, 0.35))
+
+func _make_watchtower(p: Vector3) -> void:
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var leg := cyl(world, p + Vector3(sx * 1.5, 3.0, sz * 1.5), 0.16, 6.0, Color(0.42, 0.3, 0.18))
+			leg.rotation.z = sx * 0.1
+	box(world, p + Vector3(0, 6.1, 0), Vector3(4.2, 0.35, 4.2), Color(0.55, 0.4, 0.24), true)
+	box(world, p + Vector3(0, 6.9, -2.0), Vector3(4.2, 1.1, 0.25), Color(0.6, 0.45, 0.28), true)
+	box(world, p + Vector3(-2.0, 6.9, 0), Vector3(0.25, 1.1, 4.2), Color(0.6, 0.45, 0.28), true)
+	box(world, p + Vector3(2.0, 6.9, 0), Vector3(0.25, 1.1, 4.2), Color(0.6, 0.45, 0.28), true)
+	var roof := box(world, p + Vector3(0, 8.6, 0), Vector3(5.0, 0.18, 5.0), Color(0.65, 0.3, 0.2))
+	roof.rotation.z = 0.08
+	for i in range(7): # ladder rungs
+		box(world, p + Vector3(0, 0.7 + i * 0.85, 2.25), Vector3(0.9, 0.09, 0.09), Color(0.45, 0.32, 0.2))
 
 func _make_character(char_idx: int, shirt_override: Color = Color(0, 0, 0, 0)) -> Dictionary:
 	var cfg: Dictionary = CHARACTERS[char_idx % CHARACTERS.size()]
@@ -336,7 +458,7 @@ func _build_ui() -> void:
 	_button(lobby_ui, "Emote 💃", Vector2(880, 600), Vector2(140, 52), func() -> void: emote_timer = 1.6)
 	_button(lobby_ui, "Shop", Vector2(1030, 150), Vector2(120, 46), func() -> void: _show_info("SHOP\nCoins: %d   Diamonds: %d\nOutfits are free in this prototype — tap Outfit 🎨 to change colour." % [coins, diamonds]))
 	_button(lobby_ui, "Missions", Vector2(1030, 206), Vector2(120, 46), func() -> void: _show_info("MISSIONS\n• Win a match: +200 coins\n• Get 5 kills: +100 coins\n• Survive to Top 5: +50 coins"))
-	_button(lobby_ui, "Inventory", Vector2(1030, 262), Vector2(120, 46), func() -> void: _show_info("INVENTORY\nWeapons: Desi Rifle, Gram Shotgun\nLoot in match: Medkit, Armor, Ammo, Weapon+"))
+	_button(lobby_ui, "Inventory", Vector2(1030, 262), Vector2(120, 46), func() -> void: _show_info("INVENTORY\nWeapons: Rifle, Shotgun, SMG, Pistol, Sniper (keys 1-5)\nLoot: Medkit, Armor, Ammo, Weapon, Grenade, Desi Wall\nF = Desi Wall cover, G = Grenade, Shift = Sprint"))
 	_button(lobby_ui, "Settings", Vector2(1030, 318), Vector2(120, 46), _toggle_quality)
 	_label(lobby_ui, "Drag to rotate character • WASD move • Mouse aim • Click fire", 17, Vector2(340, 662), Color(1, 1, 1, 0.85))
 	info_panel = PanelContainer.new()
@@ -391,6 +513,13 @@ func _build_ui() -> void:
 	_button(hud, "CROUCH", Vector2(820, 540), Vector2(110, 70), func() -> void: crouching = not crouching, 18)
 	_button(hud, "RELOAD", Vector2(820, 450), Vector2(110, 70), _start_reload, 18)
 	_button(hud, "WEAPON", Vector2(1080, 400), Vector2(150, 60), _switch_weapon, 20)
+	_button(hud, "WALL 🧱", Vector2(700, 540), Vector2(110, 70), _deploy_wall, 18)
+	_button(hud, "GRENADE", Vector2(700, 450), Vector2(110, 70), _throw_grenade, 17)
+	_button(hud, "SPRINT", Vector2(230, 540), Vector2(120, 60), func() -> void: sprinting = not sprinting, 18)
+	status_label = _label(hud, "", 19, Vector2(30, 575), Color(0.85, 1, 0.9))
+	kill_banner = _label(hud, "", 44, Vector2(520, 150), Color(1, 0.82, 0.2))
+	hit_dir_label = _label(hud, "▲", 40, Vector2(632, 250), Color(1, 0.25, 0.25))
+	hit_dir_label.visible = false
 	_button(hud, "Lobby", Vector2(30, 20), Vector2(110, 46), _enter_lobby, 19)
 	end_panel = PanelContainer.new()
 	end_panel.position = Vector2(390, 220)
@@ -480,10 +609,25 @@ func _clear_match() -> void:
 	tracers.clear()
 	if has_node("ZoneWall"):
 		get_node("ZoneWall").queue_free()
+	for pr in projectiles:
+		(pr["node"] as Node).queue_free()
+	projectiles.clear()
+	for e in effects:
+		if is_instance_valid(e["node"]):
+			(e["node"] as Node).queue_free()
+	effects.clear()
+	for dw in deployed_walls:
+		if is_instance_valid(dw):
+			dw.queue_free()
+	deployed_walls.clear()
+	if parachute:
+		parachute.queue_free()
+		parachute = null
+	dropping = false
 
 func _random_spawn() -> Vector3:
 	for attempt in range(40):
-		var p := Vector3(rng.randf_range(-52, 52), 0.2, rng.randf_range(-52, 52))
+		var p := Vector3(rng.randf_range(-66, 66), 0.2, rng.randf_range(-66, 66))
 		if not _inside_obstacle(p, 1.2):
 			return p
 	return Vector3(0, 0.2, 20)
@@ -507,11 +651,15 @@ func _start_match() -> void:
 	player_armor = 0.0
 	kills = 0
 	weapon_idx = 0
-	ammo_in_mag = [30, 6]
-	reserve_ammo = 90
+	ammo_in_mag = [30, 6, 40, 12, 5]
+	reserve_ammo = 140
+	grenades = 2
+	desi_walls = 3
+	stamina = 100.0
+	sprinting = false
 	zone_center = Vector3(rng.randf_range(-15, 15), 0, rng.randf_range(-15, 15))
-	zone_radius = 85.0
-	zone_target_radius = 85.0
+	zone_radius = 105.0
+	zone_target_radius = 105.0
 	zone_timer = 35.0
 	match_time = 0.0
 	feed_lines.clear()
@@ -526,7 +674,9 @@ func _start_match() -> void:
 	player.add_child(shape)
 	player_parts = _make_character(selected_char, OUTFIT_COLORS[outfit_idx])
 	player.add_child(player_parts["root"])
-	player.position = _random_spawn()
+	player.position = _random_spawn() + Vector3(0, 34, 0)
+	dropping = true
+	_make_parachute()
 	add_child(player)
 	cam_yaw = rng.randf_range(0, TAU)
 	# Bots
@@ -553,10 +703,10 @@ func _start_match() -> void:
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.modulate = Color(1, 0.9, 0.7)
 		node.add_child(tag)
-		bots.append({"node": node, "parts": parts, "hp": 100.0, "alive": true, "target": _random_spawn(), "shoot_cd": rng.randf_range(1.0, 3.0), "name": BOT_NAMES[i], "phase": rng.randf_range(0, TAU), "speed": rng.randf_range(2.6, 4.0), "think": rng.randf_range(0.0, 2.0)})
+		bots.append({"node": node, "parts": parts, "hp": 100.0, "alive": true, "target": _random_spawn(), "shoot_cd": rng.randf_range(1.0, 3.0), "name": BOT_NAMES[i], "phase": rng.randf_range(0, TAU), "speed": rng.randf_range(2.6, 4.4), "think": rng.randf_range(0.0, 2.0), "skill": rng.randf_range(0.45, 1.25), "strafe": 1.0, "strafe_t": rng.randf_range(0.5, 2.0), "burst": 0})
 	# Loot: medkits, armor, ammo, weapon+
-	var kinds := ["medkit", "armor", "ammo", "weapon"]
-	var loot_colors := {"medkit": Color(0.9, 0.15, 0.15), "armor": Color(0.2, 0.4, 0.9), "ammo": Color(0.9, 0.7, 0.15), "weapon": Color(0.6, 0.15, 0.8)}
+	var kinds := ["medkit", "armor", "ammo", "weapon", "grenade", "wall"]
+	var loot_colors := {"medkit": Color(0.9, 0.15, 0.15), "armor": Color(0.2, 0.4, 0.9), "ammo": Color(0.9, 0.7, 0.15), "weapon": Color(0.6, 0.15, 0.8), "grenade": Color(0.2, 0.55, 0.25), "wall": Color(0.85, 0.55, 0.2)}
 	for i in range(36):
 		var kind: String = kinds[i % kinds.size()]
 		var node := Node3D.new()
@@ -571,7 +721,7 @@ func _start_match() -> void:
 		tag2.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		node.add_child(tag2)
 		loot.append({"node": node, "kind": kind})
-	_add_feed("Match started! 20 players — Booyah or lobby 😎")
+	_add_feed("🪂 Dropping into the village! 20 players — Booyah or lobby 😎")
 	_update_hud()
 
 func _add_feed(line: String) -> void:
@@ -586,6 +736,99 @@ func _alive_bots() -> int:
 		if b["alive"]:
 			n += 1
 	return n
+
+func _make_parachute() -> void:
+	parachute = Node3D.new()
+	var canopy := sphere(parachute, Vector3(0, 3.1, 0), 2.3, Color(0.9, 0.45, 0.1))
+	canopy.scale = Vector3(1, 0.38, 1)
+	for sx in [-1.0, 1.0]:
+		var line := box(parachute, Vector3(sx * 1.15, 1.7, 0), Vector3(0.04, 2.6, 0.04), Color(0.95, 0.95, 0.95))
+		line.rotation.z = sx * 0.5
+	player.add_child(parachute)
+
+func _deploy_wall() -> void:
+	if state != "playing" or dropping or desi_walls <= 0:
+		return
+	desi_walls -= 1
+	var fwd := -player.global_transform.basis.z
+	fwd.y = 0
+	fwd = fwd.normalized()
+	var pos := player.global_position + fwd * 1.7 + Vector3(0, 1.05, 0)
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = player.rotation.y
+	add_child(holder)
+	# Glowing bamboo/plywood 'Desi Wall' cover (original, gloo-style deployable)
+	var panel := box(holder, Vector3.ZERO, Vector3(2.6, 2.1, 0.28), Color(0.25, 0.75, 0.85), true)
+	var m := panel.mesh.material as StandardMaterial3D
+	m.emission_enabled = true
+	m.emission = Color(0.1, 0.55, 0.7)
+	m.emission_energy_multiplier = 0.7
+	for i in range(-2, 3):
+		box(holder, Vector3(i * 0.5, 0, 0.17), Vector3(0.14, 2.1, 0.06), Color(0.75, 0.62, 0.35))
+	deployed_walls.append(holder)
+	_play_sfx("wall", -4.0)
+	_add_feed("🧱 Desi Wall deployed (%d left)" % desi_walls)
+	_update_hud()
+
+func _throw_grenade() -> void:
+	if state != "playing" or dropping or grenades <= 0:
+		return
+	grenades -= 1
+	var node := sphere(self, player.global_position + Vector3(0, 1.7, 0), 0.16, Color(0.2, 0.5, 0.25))
+	var dir := -camera.global_transform.basis.z
+	projectiles.append({"node": node, "vel": dir * 17.0 + Vector3(0, 5.5, 0), "fuse": 1.6})
+	_add_feed("💣 Grenade thrown! (%d left)" % grenades)
+	_update_hud()
+
+func _explode(pos: Vector3) -> void:
+	_play_sfx("boom", -2.0)
+	var flash := sphere(self, pos, 2.6, Color(1, 0.55, 0.15))
+	var fm := flash.mesh.material as StandardMaterial3D
+	fm.emission_enabled = true
+	fm.emission = Color(1, 0.45, 0.1)
+	fm.emission_energy_multiplier = 2.2
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fm.albedo_color.a = 0.75
+	effects.append({"node": flash, "ttl": 0.32, "grow": 9.0})
+	for i in range(bots.size()):
+		if bots[i]["alive"]:
+			var d := (bots[i]["node"] as Node3D).global_position.distance_to(pos)
+			if d < 7.0:
+				_damage_bot(i, lerpf(85.0, 18.0, d / 7.0), true)
+	var pd := player.global_position.distance_to(pos)
+	if pd < 5.0:
+		_damage_player(lerpf(45.0, 8.0, pd / 5.0), "your grenade", pos)
+
+func _kill_effect(pos: Vector3) -> void:
+	var parts := GPUParticles3D.new()
+	parts.position = pos + Vector3(0, 1.2, 0)
+	parts.amount = 26
+	parts.one_shot = true
+	parts.explosiveness = 0.92
+	parts.lifetime = 0.75
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 1, 0)
+	pm.spread = 55.0
+	pm.initial_velocity_min = 3.0
+	pm.initial_velocity_max = 7.0
+	pm.gravity = Vector3(0, -9, 0)
+	pm.scale_min = 0.05
+	pm.scale_max = 0.13
+	pm.color = Color(1, 0.75, 0.25)
+	parts.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.14, 0.14)
+	var qm := StandardMaterial3D.new()
+	qm.albedo_color = Color(1, 0.8, 0.3)
+	qm.emission_enabled = true
+	qm.emission = Color(1, 0.65, 0.15)
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	quad.material = qm
+	parts.draw_pass_1 = quad
+	add_child(parts)
+	parts.emitting = true
+	effects.append({"node": parts, "ttl": 1.0, "grow": 0.0})
 
 func _jump() -> void:
 	if state == "playing" and player and player.is_on_floor():
@@ -610,6 +853,8 @@ func _finish_reload() -> void:
 	_update_hud()
 
 func _shoot() -> void:
+	if dropping:
+		return
 	var w: Dictionary = WEAPONS[weapon_idx]
 	if fire_cooldown > 0.0 or reload_timer > 0.0:
 		return
@@ -618,6 +863,7 @@ func _shoot() -> void:
 		return
 	ammo_in_mag[weapon_idx] -= 1
 	fire_cooldown = float(w["rate"])
+	_play_sfx("sniper" if weapon_idx == 4 else "shot", -7.0)
 	var from := camera.global_position
 	for pellet in range(int(w["pellets"])):
 		var dir := -camera.global_transform.basis.z
@@ -665,26 +911,39 @@ func _damage_bot(idx: int, dmg: float, by_player: bool) -> void:
 	if by_player:
 		hitmarker.visible = true
 		hitmarker_timer = 0.15
+		_play_sfx("hit", -10.0)
+		b["strafe_t"] = 0.0 # react: strafe / seek cover next think
+		b["target"] = (b["node"] as Node3D).global_position + Vector3(rng.randf_range(-6, 6), 0, rng.randf_range(-6, 6))
 	if float(b["hp"]) <= 0.0:
 		b["alive"] = false
 		bots[idx] = b
 		var node: Node3D = b["node"]
 		node.rotation.x = -PI * 0.5
 		node.position.y = 0.35
+		_kill_effect(node.global_position)
 		if by_player:
 			kills += 1
+			_play_sfx("kill", -5.0)
+			kill_banner.text = "💀 ELIMINATED %s" % b["name"]
 			_add_feed("You eliminated %s  (Kills: %d)" % [b["name"], kills])
 		else:
 			_add_feed("%s was eliminated" % b["name"])
 		_check_end()
 	_update_hud()
 
-func _damage_player(dmg: float, source: String) -> void:
+func _damage_player(dmg: float, source: String, from_pos: Vector3 = Vector3(9999, 0, 9999)) -> void:
 	if state != "playing":
 		return
 	var absorbed := minf(player_armor, dmg * 0.6)
 	player_armor -= absorbed
 	player_hp -= (dmg - absorbed)
+	if from_pos.x < 9000.0 and player:
+		var to_src := from_pos - player.global_position
+		var ang := atan2(to_src.x, to_src.z) - cam_yaw
+		hit_dir_label.position = Vector2(632 + sin(ang) * 95.0, 332 - cos(ang) * 95.0)
+		hit_dir_label.rotation = ang
+		hit_dir_label.visible = true
+		hit_dir_timer = 0.9
 	if player_hp <= 0.0:
 		player_hp = 0.0
 		_end_match(false, source)
@@ -710,6 +969,8 @@ func _update_hud() -> void:
 	var w: Dictionary = WEAPONS[weapon_idx]
 	ammo_label.text = "%s\n%d / %d" % [w["name"], ammo_in_mag[weapon_idx], reserve_ammo]
 	alive_label.text = "Alive: %d   Kills: %d" % [_alive_bots() + (1 if player_hp > 0 else 0), kills]
+	if status_label:
+		status_label.text = "🧱 Wall x%d (F)   💣 Grenade x%d (G)   ⚡ Stamina %d" % [desi_walls, grenades, int(stamina)]
 
 func _unhandled_input(event: InputEvent) -> void:
 	if state == "lobby":
@@ -743,6 +1004,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				weapon_idx = 0; _update_hud()
 			elif k == KEY_2:
 				weapon_idx = 1; _update_hud()
+			elif k == KEY_3:
+				weapon_idx = 2; _update_hud()
+			elif k == KEY_4:
+				weapon_idx = 3; _update_hud()
+			elif k == KEY_5:
+				weapon_idx = 4; _update_hud()
+			elif k == KEY_F:
+				_deploy_wall()
+			elif k == KEY_G:
+				_throw_grenade()
 			elif k == KEY_C:
 				crouching = not crouching
 			elif k == KEY_Q:
@@ -772,6 +1043,38 @@ func _process(delta: float) -> void:
 		if float(tracers[i]["ttl"]) <= 0.0:
 			(tracers[i]["node"] as Node).queue_free()
 			tracers.remove_at(i)
+	for i in range(effects.size() - 1, -1, -1):
+		effects[i]["ttl"] = float(effects[i]["ttl"]) - delta
+		if float(effects[i]["grow"]) > 0.0 and is_instance_valid(effects[i]["node"]):
+			(effects[i]["node"] as Node3D).scale += Vector3.ONE * float(effects[i]["grow"]) * delta
+		if float(effects[i]["ttl"]) <= 0.0:
+			if is_instance_valid(effects[i]["node"]):
+				(effects[i]["node"] as Node).queue_free()
+			effects.remove_at(i)
+	for i in range(projectiles.size() - 1, -1, -1):
+		var pr: Dictionary = projectiles[i]
+		var pnode: Node3D = pr["node"]
+		pr["vel"] = (pr["vel"] as Vector3) + Vector3(0, -16, 0) * delta
+		pnode.global_position += (pr["vel"] as Vector3) * delta
+		if pnode.global_position.y < 0.18:
+			pnode.global_position.y = 0.18
+			pr["vel"] = Vector3((pr["vel"] as Vector3).x * 0.45, absf((pr["vel"] as Vector3).y) * 0.35, (pr["vel"] as Vector3).z * 0.45)
+		pr["fuse"] = float(pr["fuse"]) - delta
+		projectiles[i] = pr
+		if float(pr["fuse"]) <= 0.0:
+			var pos := pnode.global_position
+			pnode.queue_free()
+			projectiles.remove_at(i)
+			_explode(pos)
+	if hit_dir_timer > 0.0:
+		hit_dir_timer -= delta
+		if hit_dir_timer <= 0.0:
+			hit_dir_label.visible = false
+	if kill_banner and kill_banner.text != "":
+		kill_banner.modulate.a = maxf(0.0, kill_banner.modulate.a - delta * 0.55)
+		if kill_banner.modulate.a <= 0.0:
+			kill_banner.text = ""
+			kill_banner.modulate.a = 1.0
 	if hitmarker_timer > 0.0:
 		hitmarker_timer -= delta
 		if hitmarker_timer <= 0.0:
@@ -791,6 +1094,7 @@ func _process(delta: float) -> void:
 	_update_zone(delta)
 	_update_loot(delta)
 	# Minimap
+	minimap.set("arena_half", ARENA_HALF)
 	minimap.set("player_pos", player.global_position)
 	minimap.set("zone_center", zone_center)
 	minimap.set("zone_radius", zone_radius)
@@ -815,8 +1119,14 @@ func _update_player(delta: float) -> void:
 		input_vec = joystick.get("value")
 	input_vec = input_vec.limit_length(1.0)
 	var speed := 6.2
-	if Input.is_key_pressed(KEY_SHIFT):
-		speed = 8.6
+	var want_sprint := (Input.is_key_pressed(KEY_SHIFT) or sprinting) and input_vec.length() > 0.2 and not aiming and not crouching
+	if want_sprint and stamina > 1.0:
+		speed = 9.4
+		stamina = maxf(0.0, stamina - delta * 16.0)
+	else:
+		stamina = minf(100.0, stamina + delta * 11.0)
+		if stamina <= 1.0:
+			sprinting = false
 	if crouching:
 		speed = 3.0
 	if aiming:
@@ -827,7 +1137,19 @@ func _update_player(delta: float) -> void:
 		move = move.normalized() * speed * minf(1.0, input_vec.length() + 0.25)
 	player.velocity.x = move.x
 	player.velocity.z = move.z
-	if not player.is_on_floor():
+	if dropping:
+		player.velocity.y = -drop_speed
+		player.velocity.x *= 0.55
+		player.velocity.z *= 0.55
+		if player.global_position.y <= 0.35:
+			dropping = false
+			player.global_position.y = 0.2
+			if parachute:
+				parachute.queue_free()
+				parachute = null
+			_add_feed("🪂 Landed! Loot up, zone is coming.")
+			_play_sfx("pickup", -6.0)
+	elif not player.is_on_floor():
 		player.velocity.y -= GRAVITY * delta
 	elif player.velocity.y < 0.0:
 		player.velocity.y = -1.0
@@ -839,11 +1161,15 @@ func _update_player(delta: float) -> void:
 	var moving := Vector2(player.velocity.x, player.velocity.z).length() > 0.6
 	if moving:
 		walk_phase += delta * speed * 1.7
+		step_timer -= delta
+		if step_timer <= 0.0 and player.is_on_floor() and not dropping:
+			step_timer = 0.42 if speed < 7.0 else 0.3
+			_play_sfx("step", -18.0)
 	_animate_parts(player_parts, walk_phase, moving, aiming or firing_held, delta)
 	(player_parts["root"] as Node3D).scale.y = 0.72 if crouching else 1.0
 	# TPS camera with shoulder offset; AIM zooms in
-	var dist := 3.2 if aiming else 6.5
-	camera.fov = lerpf(camera.fov, 46.0 if aiming else 62.0, delta * 8.0)
+	var dist := (2.4 if weapon_idx == 4 else 3.2) if aiming else (11.0 if dropping else 6.5)
+	camera.fov = lerpf(camera.fov, float(WEAPONS[weapon_idx]["zoom"]) if aiming else 62.0, delta * 8.0)
 	var head := player.global_position + Vector3(0, 1.9, 0)
 	var cam_basis := Basis(Vector3.UP, cam_yaw) * Basis(Vector3.RIGHT, cam_pitch)
 	var desired := head + cam_basis * Vector3(0.9, 0.35, dist)
@@ -857,6 +1183,10 @@ func _update_bots(delta: float) -> void:
 			continue
 		var node: Node3D = b["node"]
 		b["think"] = float(b["think"]) - delta
+		b["strafe_t"] = float(b["strafe_t"]) - delta
+		if float(b["strafe_t"]) <= 0.0:
+			b["strafe_t"] = rng.randf_range(0.7, 1.8)
+			b["strafe"] = -float(b["strafe"]) if rng.randf() < 0.7 else float(b["strafe"])
 		b["shoot_cd"] = float(b["shoot_cd"]) - delta
 		var to_player := player.global_position - node.global_position
 		var dist_player := to_player.length()
@@ -882,13 +1212,14 @@ func _update_bots(delta: float) -> void:
 		dir.y = 0
 		var moving := false
 		# Combat: shoot player in range, else occasionally fight other bots
-		if dist_player < 34.0 and float(b["shoot_cd"]) <= 0.0:
-			b["shoot_cd"] = rng.randf_range(0.9, 1.8)
+		if not dropping and dist_player < 34.0 and float(b["shoot_cd"]) <= 0.0:
+			b["shoot_cd"] = rng.randf_range(0.75, 1.7) / float(b["skill"])
 			node.look_at(Vector3(player.global_position.x, node.global_position.y, player.global_position.z), Vector3.UP)
 			node.rotation.y += PI
+			_play_sfx("shot", clampf(-22.0 + (34.0 - dist_player) * 0.35, -22.0, -9.0))
 			_spawn_tracer(node.global_position + Vector3(0, 1.45, 0), player.global_position + Vector3(rng.randf_range(-0.6, 0.6), 1.3, rng.randf_range(-0.6, 0.6)))
-			if rng.randf() < clampf(0.62 - dist_player * 0.011, 0.16, 0.6):
-				_damage_player(rng.randf_range(5.0, 11.0), b["name"])
+			if rng.randf() < clampf((0.62 - dist_player * 0.011) * float(b["skill"]), 0.1, 0.72):
+				_damage_player(rng.randf_range(5.0, 11.0) * float(b["skill"]), b["name"], node.global_position)
 		elif rng.randf() < delta * 0.012 and _alive_bots() > 3:
 			# Bot-vs-bot elimination keeps the match moving
 			var victim := rng.randi_range(0, bots.size() - 1)
@@ -898,7 +1229,11 @@ func _update_bots(delta: float) -> void:
 				continue
 		if dir.length() > 1.6:
 			moving = true
-			var step := dir.normalized() * float(b["speed"]) * delta
+			var move_dir := dir.normalized()
+			if dist_player < 30.0:
+				var side := Vector3(-move_dir.z, 0, move_dir.x) * float(b["strafe"])
+				move_dir = (move_dir * 0.45 + side * 0.85).normalized() # combat strafe
+			var step := move_dir * float(b["speed"]) * delta
 			var next := node.global_position + step
 			if _inside_obstacle(next, 0.55):
 				next = node.global_position + Vector3(-step.z, 0, step.x) # slide around
@@ -963,9 +1298,17 @@ func _update_loot(delta: float) -> void:
 					reserve_ammo += 60
 					_add_feed("Picked up Ammo (+60)")
 				"weapon":
-					weapon_idx = 1
-					ammo_in_mag[1] = 6
-					_add_feed("Picked up Gram Shotgun!")
+					weapon_idx = rng.randi_range(0, WEAPONS.size() - 1)
+					ammo_in_mag[weapon_idx] = int(WEAPONS[weapon_idx]["mag"])
+					reserve_ammo += 40
+					_add_feed("Picked up %s!" % WEAPONS[weapon_idx]["name"])
+				"grenade":
+					grenades += 2
+					_add_feed("Picked up Grenades (+2, press G)")
+				"wall":
+					desi_walls += 2
+					_add_feed("Picked up Desi Walls (+2, press F)")
+			_play_sfx("pickup", -8.0)
 			node.queue_free()
 			loot.remove_at(i)
 			_update_hud()

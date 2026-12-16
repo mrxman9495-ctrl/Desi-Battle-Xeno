@@ -1,2 +1,89 @@
-# Desi-Battle-Xeno
-DESI BATTLE by XENO
+# DESI BATTLE 🇧🇩
+
+**Developer brand: XENO** — Offline 3D battle royale prototype built with **Godot 4.x (GDScript)**.
+1 human player + 19 AI bots, third-person shooter, Bangladesh village map.
+
+> Honest scope: this is a **playable prototype**, not a finished commercial game.
+> All characters, map and UI are original primitive/procedural assets built from code —
+> no copyrighted Free Fire (or any other) assets are used. Online multiplayer is **not**
+> included yet (planned Phase 7).
+
+## What works now
+
+- **3D Lobby**: character on a podium in the village, drag to rotate, idle animation,
+  emote button, character select (**RAFI / NILA / TANVIR**), outfit colour change,
+  editable player name, level/XP/rank, coins & diamonds, Shop / Missions / Inventory /
+  Settings panels (Low/High graphics toggle — Low = shadows off for low-end phones).
+- **Match (20 players)**: you + 19 named AI bots that roam, move to the safe zone,
+  shoot you, and fight each other. Kill feed, alive counter, victory (BOOYAH) /
+  defeat screens with coin rewards, Play Again / Lobby.
+- **Bangladesh village map**: tin-roof houses, paddy fields, river + bridge, pond,
+  bamboo clusters, trees, market stalls, haystacks, dirt roads, boundary fence.
+- **Combat**: TPS camera, aim zoom, 2 weapons (Desi Rifle auto / Gram Shotgun pellets),
+  reload, weapon switch, tracers, hitmarker, health + armor.
+- **Loot**: Medkit, Armor, Ammo, Weapon pickups (36 per match, labelled, spin/bob).
+- **Safe zone**: blue shrinking cylinder + minimap circle, outside-zone damage,
+  bots also take zone damage and run inside.
+- **Mobile UI**: left virtual joystick, right-side drag camera, FIRE / AIM / JUMP /
+  CROUCH / RELOAD / WEAPON buttons, minimap with player/bot/zone dots.
+- **Desktop controls**: WASD/arrows move, Shift run, Space jump, C crouch,
+  hold Right Mouse = aim + look, Left Mouse = fire, R reload, 1/2/Q weapon, Esc lobby.
+- **Performance**: GL Compatibility renderer, low-poly primitives, no textures,
+  shadows off by default (Low). Target: 30 FPS on low-end Android (e.g. Galaxy A07 class).
+
+## Project structure
+
+```
+desi-battle/
+├── project.godot
+├── export_presets.cfg          # Android export preset (com.xeno.desibattle)
+├── scenes/main.tscn            # entry scene (everything else built from code)
+├── scripts/
+│   ├── main.gd                 # lobby + village + bots + combat + HUD
+│   ├── minimap.gd
+│   └── joystick.gd
+├── assets/characters|maps|weapons|ui|animations/   # reserved for future art
+├── addons/
+├── tests/sim_test.gd           # headless smoke test
+└── .github/workflows/android.yml
+```
+
+Scenes are generated largely from code on purpose: zero broken scene references,
+and the whole game can be reviewed/changed in `scripts/main.gd`.
+
+## Run on PC
+
+1. Install **Godot 4.3+** (standard, not .NET) from https://godotengine.org/download
+2. Open Godot → Import → select this folder's `project.godot`
+3. Press **F5** (Play).
+
+Headless test (no editor):
+```bash
+godot --headless --import --path .
+godot --headless --path . -s tests/sim_test.gd   # prints SIM_TEST_OK
+```
+
+## Build Android APK
+
+### Option A — GitHub Actions (recommended, no local Android SDK)
+1. Push this repo to GitHub (branch `main`).
+2. The **Build Android APK** workflow runs automatically (or Actions tab → Run workflow).
+3. Download the `desi-battle-apk` artifact — install `desi-battle.apk` on the phone
+   (allow "install from unknown sources" if asked).
+   The workflow debug-signs the APK; for Play Store you need your own release keystore
+   and `--export-release` (see Godot docs: *Exporting for Android*).
+
+### Option B — Local export
+1. Install JDK 17 + Android SDK (platform 34, build-tools 34, NDK 23.2) and Godot export templates.
+2. Godot → Editor Settings → Export → Android: set SDK path + debug keystore.
+3. Project → Export → Android → Export Project → `builds/desi-battle.apk`.
+
+## Roadmap (not done yet)
+
+- Phase 6 polish: real character models/animations, sounds, lobby background import,
+  profile picture picker, persistent save (coins/XP), graphics quality scaling.
+- Phase 7: online multiplayer architecture (server-authoritative, needs hosting + accounts).
+
+## License
+
+Original code/assets by XENO for this project. Godot Engine is MIT-licensed.

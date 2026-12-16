@@ -1,0 +1,33 @@
+extends SceneTree
+## Headless smoke test: lobby -> match -> shooting -> damage -> zone.
+func _init() -> void:
+	var scene: PackedScene = load("res://scenes/main.tscn")
+	var main = scene.instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	assert(main.state == "lobby")
+	main._select_char(1)
+	main._cycle_outfit()
+	main._on_play()
+	await process_frame
+	assert(main.state == "playing")
+	assert(main.bots.size() == 19)
+	assert(main.loot.size() == 36)
+	# Simulate ~6 seconds of gameplay
+	for i in range(360):
+		main._process(1.0 / 60.0)
+		if i % 30 == 0:
+			main.firing_held = true
+			main._shoot()
+			main.firing_held = false
+	# Force a kill + player damage + reload paths
+	main._damage_bot(0, 999.0, true)
+	assert(main.kills >= 1)
+	main._damage_player(10.0, "Test")
+	main._start_reload()
+	main._finish_reload()
+	main._switch_weapon()
+	main._shoot()
+	print("SIM_TEST_OK state=", main.state, " alive_bots=", main._alive_bots(), " kills=", main.kills, " hp=", main.player_hp, " zone=", main.zone_radius)
+	quit(0)

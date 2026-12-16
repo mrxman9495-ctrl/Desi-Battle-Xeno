@@ -27,7 +27,7 @@ const WEAPONS := [
 ]
 
 var rng := RandomNumberGenerator.new()
-var state := "lobby" # lobby | playing | ended
+var state := "lobby" # lobby | waiting | plane | playing | ended
 var selected_char := 0
 var outfit_idx := 0
 var player_name := "XENO Player"
@@ -109,6 +109,16 @@ var kill_banner: Label
 var hit_dir_label: Label
 var hit_dir_timer := 0.0
 var status_label: Label
+var phase_label: Label
+var jump_btn: Button
+var skip_btn: Button
+var phase_timer := 0.0
+var plane: Node3D
+var plane_props: Array = []
+var plane_t := 0.0
+var plane_dir := Vector3(1, 0, 0.35).normalized()
+var player_in_plane := false
+var island_center := Vector3(0, 18.5, 122)
 
 func _ready() -> void:
 	rng.randomize()
@@ -509,7 +519,7 @@ func _build_ui() -> void:
 	fire.button_down.connect(func() -> void: firing_held = true)
 	fire.button_up.connect(func() -> void: firing_held = false)
 	_button(hud, "AIM", Vector2(940, 540), Vector2(110, 70), func() -> void: aiming = not aiming)
-	_button(hud, "JUMP", Vector2(940, 450), Vector2(110, 70), _jump)
+	jump_btn = _button(hud, "JUMP", Vector2(940, 450), Vector2(110, 70), _jump)
 	_button(hud, "CROUCH", Vector2(820, 540), Vector2(110, 70), func() -> void: crouching = not crouching, 18)
 	_button(hud, "RELOAD", Vector2(820, 450), Vector2(110, 70), _start_reload, 18)
 	_button(hud, "WEAPON", Vector2(1080, 400), Vector2(150, 60), _switch_weapon, 20)
@@ -517,6 +527,10 @@ func _build_ui() -> void:
 	_button(hud, "GRENADE", Vector2(700, 450), Vector2(110, 70), _throw_grenade, 17)
 	_button(hud, "SPRINT", Vector2(230, 540), Vector2(120, 60), func() -> void: sprinting = not sprinting, 18)
 	status_label = _label(hud, "", 19, Vector2(30, 575), Color(0.85, 1, 0.9))
+	phase_label = _label(hud, "", 40, Vector2(390, 90), Color(1, 0.88, 0.3))
+	phase_label.visible = false
+	skip_btn = _button(hud, "SKIP ⏩", Vector2(1090, 640), Vector2(150, 56), _skip_phase, 22)
+	skip_btn.visible = false
 	kill_banner = _label(hud, "", 44, Vector2(520, 150), Color(1, 0.82, 0.2))
 	hit_dir_label = _label(hud, "▲", 40, Vector2(632, 250), Color(1, 0.25, 0.25))
 	hit_dir_label.visible = false
@@ -624,6 +638,17 @@ func _clear_match() -> void:
 		parachute.queue_free()
 		parachute = null
 	dropping = false
+	player_in_plane = false
+	if plane:
+		plane.queue_free()
+		plane = null
+	plane_props.clear()
+	if phase_label:
+		phase_label.visible = false
+	if skip_btn:
+		skip_btn.visible = false
+	if jump_btn:
+		jump_btn.text = "JUMP"
 
 func _random_spawn() -> Vector3:
 	for attempt in range(40):
@@ -643,7 +668,8 @@ func _start_match() -> void:
 	_clear_match()
 	if lobby_char:
 		lobby_char.visible = false
-	state = "playing"
+	state = "waiting"
+	phase_timer = 10.0
 	lobby_ui.visible = false
 	hud.visible = true
 	end_panel.visible = false
@@ -674,16 +700,16 @@ func _start_match() -> void:
 	player.add_child(shape)
 	player_parts = _make_character(selected_char, OUTFIT_COLORS[outfit_idx])
 	player.add_child(player_parts["root"])
-	player.position = _random_spawn() + Vector3(0, 34, 0)
-	dropping = true
-	_make_parachute()
+	_build_spawn_island()
+	player.position = island_center + Vector3(0, 0.2, 6)
+	dropping = false
 	add_child(player)
 	cam_yaw = rng.randf_range(0, TAU)
 	# Bots
 	for i in range(BOT_COUNT):
 		var parts := _make_character(i % 3)
 		var node: Node3D = parts["root"]
-		node.position = _random_spawn()
+		node.position = island_center + Vector3(rng.randf_range(-13, 13), 0, rng.randf_range(-13, 13))
 		add_child(node)
 		var hit := Area3D.new()
 		var hs := CollisionShape3D.new()
@@ -703,7 +729,7 @@ func _start_match() -> void:
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.modulate = Color(1, 0.9, 0.7)
 		node.add_child(tag)
-		bots.append({"node": node, "parts": parts, "hp": 100.0, "alive": true, "target": _random_spawn(), "shoot_cd": rng.randf_range(1.0, 3.0), "name": BOT_NAMES[i], "phase": rng.randf_range(0, TAU), "speed": rng.randf_range(2.6, 4.4), "think": rng.randf_range(0.0, 2.0), "skill": rng.randf_range(0.45, 1.25), "strafe": 1.0, "strafe_t": rng.randf_range(0.5, 2.0), "burst": 0})
+		bots.append({"node": node, "parts": parts, "hp": 100.0, "alive": true, "target": _random_spawn(), "shoot_cd": rng.randf_range(1.0, 3.0), "name": BOT_NAMES[i], "phase": rng.randf_range(0, TAU), "speed": rng.randf_range(2.6, 4.4), "think": rng.randf_range(0.0, 2.0), "skill": rng.randf_range(0.45, 1.25), "strafe": 1.0, "strafe_t": rng.randf_range(0.5, 2.0), "burst": 0, "in_plane": false, "dropping": false, "exit_t": 0.0, "land_target": _random_spawn(), "chute": null})
 	# Loot: medkits, armor, ammo, weapon+
 	var kinds := ["medkit", "armor", "ammo", "weapon", "grenade", "wall"]
 	var loot_colors := {"medkit": Color(0.9, 0.15, 0.15), "armor": Color(0.2, 0.4, 0.9), "ammo": Color(0.9, 0.7, 0.15), "weapon": Color(0.6, 0.15, 0.8), "grenade": Color(0.2, 0.55, 0.25), "wall": Color(0.85, 0.55, 0.2)}
@@ -721,8 +747,189 @@ func _start_match() -> void:
 		tag2.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		node.add_child(tag2)
 		loot.append({"node": node, "kind": kind})
-	_add_feed("🪂 Dropping into the village! 20 players — Booyah or lobby 😎")
+	_add_feed("🏝 Waiting lobby — plane আসছে! 20 players ready 😎")
+	phase_label.visible = true
+	skip_btn.visible = true
 	_update_hud()
+
+
+func _build_spawn_island() -> void:
+	if has_node("SpawnIsland"):
+		return
+	var isl := Node3D.new()
+	isl.name = "SpawnIsland"
+	add_child(isl)
+	var c := island_center
+	box(isl, c + Vector3(0, -0.5, 0), Vector3(36, 1, 36), Color(0.85, 0.76, 0.52), true) # sand platform
+	box(isl, c + Vector3(0, -3.2, 0), Vector3(26, 4.5, 26), Color(0.45, 0.36, 0.26)) # rock underside
+	box(isl, c + Vector3(0, 0.06, 0), Vector3(20, 0.12, 20), Color(0.35, 0.62, 0.3)) # grass top
+	var sign := Label3D.new()
+	sign.text = "🏝 WAITING LOBBY"
+	sign.position = c + Vector3(0, 5.2, -14)
+	sign.font_size = 128
+	sign.pixel_size = 0.012
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign.modulate = Color(1, 0.88, 0.3)
+	isl.add_child(sign)
+	for i in range(6): # palm-ish trees + crates + umbrellas
+		var a := float(i) / 6.0 * TAU
+		var tp := c + Vector3(cos(a) * 14.5, 0, sin(a) * 14.5)
+		cyl(isl, tp + Vector3(0, 2.0, 0), 0.22, 4.0, Color(0.5, 0.38, 0.22))
+		var crown := sphere(isl, tp + Vector3(0, 4.4, 0), 1.9, Color(0.18, 0.55, 0.25))
+		crown.scale = Vector3(1.25, 0.45, 1.25)
+		box(isl, c + Vector3(rng.randf_range(-11, 11), 0.6, rng.randf_range(-11, 11)), Vector3(1.2, 1.2, 1.2), Color(0.55, 0.4, 0.24), true)
+	obstacles.pop_back() # island crates/platform are not village obstacles (approx: last crate)
+	# remove island rects from bot-obstacle list (they are far outside arena)
+	for i in range(obstacles.size() - 1, -1, -1):
+		var r: Rect2 = obstacles[i]
+		if r.position.y > 100.0:
+			obstacles.remove_at(i)
+
+func _make_plane() -> void:
+	plane = Node3D.new()
+	plane_props.clear()
+	var body := cyl(plane, Vector3.ZERO, 1.7, 15.0, Color(0.92, 0.94, 0.96))
+	body.rotation.x = PI * 0.5 # axis along Z, nose toward -Z
+	var nose := sphere(plane, Vector3(0, 0, -7.6), 1.68, Color(0.1, 0.55, 0.6))
+	nose.scale = Vector3(1, 1, 1.25)
+	box(plane, Vector3(0, 0.75, -6.2), Vector3(2.2, 0.9, 1.6), Color(0.12, 0.25, 0.4)) # cockpit glass
+	box(plane, Vector3(0, -0.2, 0.5), Vector3(19.0, 0.32, 3.0), Color(0.1, 0.55, 0.6)) # main wing
+	box(plane, Vector3(0, 0.4, 7.2), Vector3(7.5, 0.26, 1.8), Color(0.1, 0.55, 0.6)) # tail wing
+	box(plane, Vector3(0, 2.0, 7.2), Vector3(0.3, 3.4, 2.0), Color(0.9, 0.45, 0.1)) # tail fin
+	box(plane, Vector3(0, -1.45, 0), Vector3(2.6, 0.5, 12.0), Color(0.9, 0.45, 0.1)) # belly stripe
+	for sx in [-5.5, 5.5]: # engines + spinning props
+		var eng := cyl(plane, Vector3(sx, -0.85, -0.6), 0.72, 2.6, Color(0.25, 0.28, 0.32))
+		eng.rotation.x = PI * 0.5
+		var prop := box(plane, Vector3(sx, -0.85, -2.05), Vector3(0.18, 3.6, 0.08), Color(0.15, 0.15, 0.18))
+		plane_props.append(prop)
+	var tag := Label3D.new()
+	tag.text = "✈ DESI BATTLE — XENO"
+	tag.position = Vector3(0, 3.4, 0)
+	tag.font_size = 96
+	tag.pixel_size = 0.01
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.modulate = Color(1, 0.88, 0.3)
+	plane.add_child(tag)
+	add_child(plane)
+
+func _start_plane() -> void:
+	if state != "waiting":
+		return
+	state = "plane"
+	plane_t = 0.0
+	plane_dir = Vector3(1, 0, rng.randf_range(-0.4, 0.4)).normalized()
+	_make_plane()
+	plane.position = Vector3(-88, 56, -plane_dir.z * 88.0)
+	plane.look_at(plane.position + plane_dir, Vector3.UP)
+	player_in_plane = true
+	player.visible = false
+	var order := range(bots.size())
+	order.shuffle()
+	for n in range(order.size()):
+		var b: Dictionary = bots[order[n]]
+		b["in_plane"] = true
+		b["exit_t"] = 0.8 + float(n) * 0.52 # staggered exits over ~10 s
+		(b["node"] as Node3D).visible = false
+		bots[order[n]] = b
+	jump_btn.text = "JUMP 🪂"
+	phase_label.visible = true
+	skip_btn.visible = true
+	_add_feed("✈ Plane উড়ছে! JUMP চাপলেই নামবে 🪂")
+	_play_sfx("wall", -3.0)
+
+func _jump_from_plane() -> void:
+	if state != "plane" or not player_in_plane:
+		return
+	player_in_plane = false
+	state = "playing"
+	player.visible = true
+	player.position = plane.position + Vector3(0, -2.5, 0)
+	player.velocity = plane_dir * 10.0
+	dropping = true
+	_make_parachute()
+	cam_yaw = atan2(-plane_dir.x, -plane_dir.z) + PI
+	jump_btn.text = "JUMP"
+	skip_btn.visible = false
+	phase_label.visible = false
+	_add_feed("🪂 Jump! Joystick দিয়ে steer করো")
+	_update_hud()
+
+func _bot_exit_plane(i: int) -> void:
+	var b: Dictionary = bots[i]
+	b["in_plane"] = false
+	b["dropping"] = true
+	var node: Node3D = b["node"]
+	node.visible = true
+	node.position = plane.position + Vector3(rng.randf_range(-2, 2), -2.5, rng.randf_range(-2, 2))
+	node.rotation = Vector3.ZERO
+	var chute := Node3D.new()
+	var canopy := sphere(chute, Vector3(0, 3.0, 0), 2.0, Color(0.2, 0.6, 0.85))
+	canopy.scale = Vector3(1, 0.38, 1)
+	node.add_child(chute)
+	b["chute"] = chute
+	bots[i] = b
+
+func _update_plane(delta: float) -> void:
+	if not plane:
+		return
+	plane_t += delta
+	plane.position += plane_dir * 15.0 * delta
+	for prop in plane_props:
+		(prop as Node3D).rotation.z += delta * 28.0
+	for i in range(bots.size()):
+		if bots[i]["in_plane"] and plane_t >= float(bots[i]["exit_t"]):
+			_bot_exit_plane(i)
+	if player_in_plane:
+		var side := Vector3(-plane_dir.z, 0, plane_dir.x)
+		camera.global_position = plane.position - plane_dir * 21.0 + side * 9.0 + Vector3(0, 6.5, 0)
+		camera.look_at(plane.position + plane_dir * 14.0 + Vector3(0, -7, 0), Vector3.UP)
+		phase_label.text = "✈  JUMP চাপো!  (%ds)" % int(maxf(11.0 - plane_t, 0.0))
+		if plane_t >= 11.0:
+			_jump_from_plane()
+	elif plane.position.length() > 190.0:
+		plane.queue_free()
+		plane = null
+		plane_props.clear()
+
+func _update_dropping_bots(delta: float) -> void:
+	for i in range(bots.size()):
+		var b: Dictionary = bots[i]
+		if not b["alive"] or not b.get("dropping", false):
+			continue
+		var node: Node3D = b["node"]
+		var target: Vector3 = b["land_target"]
+		var horiz := Vector3(target.x - node.position.x, 0, target.z - node.position.z)
+		var glide := horiz.normalized() * minf(horiz.length(), 13.0) if horiz.length() > 0.5 else Vector3.ZERO
+		node.position += (glide + Vector3(0, -6.5, 0)) * delta
+		node.rotation.y = atan2(glide.x, glide.z) if glide.length() > 0.5 else node.rotation.y
+		_animate_parts(b["parts"], float(b["phase"]), false, false, delta)
+		if node.position.y <= 0.06:
+			node.position.y = 0.05
+			b["dropping"] = false
+			if b["chute"]:
+				(b["chute"] as Node).queue_free()
+				b["chute"] = null
+			b["target"] = _random_spawn()
+		bots[i] = b
+
+func _update_waiting_bots(delta: float) -> void:
+	for i in range(bots.size()):
+		var b: Dictionary = bots[i]
+		var node: Node3D = b["node"]
+		b["think"] = float(b["think"]) - delta
+		if float(b["think"]) <= 0.0:
+			b["think"] = rng.randf_range(1.5, 3.5)
+			b["target"] = island_center + Vector3(rng.randf_range(-13, 13), 0, rng.randf_range(-13, 13))
+		var dir: Vector3 = (b["target"] as Vector3) - node.position
+		dir.y = 0
+		var moving := dir.length() > 1.2
+		if moving:
+			node.position += dir.normalized() * 2.2 * delta
+			node.rotation.y = atan2(dir.x, dir.z)
+		node.position.y = island_center.y
+		b["phase"] = float(b["phase"]) + delta * (6.0 if moving else 1.5)
+		_animate_parts(b["parts"], float(b["phase"]), moving, false, delta)
+		bots[i] = b
 
 func _add_feed(line: String) -> void:
 	feed_lines.append(line)
@@ -831,8 +1038,16 @@ func _kill_effect(pos: Vector3) -> void:
 	effects.append({"node": parts, "ttl": 1.0, "grow": 0.0})
 
 func _jump() -> void:
-	if state == "playing" and player and player.is_on_floor():
+	if state == "plane":
+		_jump_from_plane()
+	elif (state == "playing" or state == "waiting") and player and player.is_on_floor():
 		player.velocity.y = 8.5
+
+func _skip_phase() -> void:
+	if state == "waiting":
+		_start_plane()
+	elif state == "plane":
+		_jump_from_plane()
 
 func _switch_weapon() -> void:
 	weapon_idx = (weapon_idx + 1) % WEAPONS.size()
@@ -853,7 +1068,7 @@ func _finish_reload() -> void:
 	_update_hud()
 
 func _shoot() -> void:
-	if dropping:
+	if dropping or state != "playing":
 		return
 	var w: Dictionary = WEAPONS[weapon_idx]
 	if fire_cooldown > 0.0 or reload_timer > 0.0:
@@ -978,7 +1193,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			lobby_yaw -= (event as InputEventMouseMotion).relative.x * 0.01
 		if event is InputEventScreenDrag:
 			lobby_yaw -= (event as InputEventScreenDrag).relative.x * 0.01
-	elif state == "playing":
+	elif state == "playing" or state == "waiting" or state == "plane":
 		if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 			var rel := (event as InputEventMouseMotion).relative
 			cam_yaw -= rel.x * 0.005
@@ -991,7 +1206,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_LEFT:
-				firing_held = mb.pressed
+				firing_held = mb.pressed and state == "playing"
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
 				aiming = mb.pressed
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -1034,6 +1249,20 @@ func _process(delta: float) -> void:
 			else:
 				lobby_char.position.y = 0.25 + sin(t * 2.0) * 0.03
 				_animate_parts(lobby_parts, t * 1.6, false, false, delta)
+		return
+	if state == "waiting":
+		phase_timer -= delta
+		phase_label.text = "🏝 Plane আসছে… %d" % int(ceil(maxf(phase_timer, 0.0)))
+		_update_player(delta)
+		_update_waiting_bots(delta)
+		_update_hud()
+		if phase_timer <= 0.0:
+			_start_plane()
+		return
+	if state == "plane":
+		_update_plane(delta)
+		_update_dropping_bots(delta)
+		_update_hud()
 		return
 	if state != "playing" and state != "ended":
 		return
@@ -1089,6 +1318,8 @@ func _process(delta: float) -> void:
 			_finish_reload()
 	if firing_held:
 		_shoot()
+	_update_plane(delta)
+	_update_dropping_bots(delta)
 	_update_player(delta)
 	_update_bots(delta)
 	_update_zone(delta)
@@ -1154,8 +1385,12 @@ func _update_player(delta: float) -> void:
 	elif player.velocity.y < 0.0:
 		player.velocity.y = -1.0
 	player.move_and_slide()
-	player.position.x = clampf(player.position.x, -ARENA_HALF, ARENA_HALF)
-	player.position.z = clampf(player.position.z, -ARENA_HALF, ARENA_HALF)
+	if state == "waiting":
+		player.position.x = clampf(player.position.x, island_center.x - 16.5, island_center.x + 16.5)
+		player.position.z = clampf(player.position.z, island_center.z - 16.5, island_center.z + 16.5)
+	else:
+		player.position.x = clampf(player.position.x, -ARENA_HALF, ARENA_HALF)
+		player.position.z = clampf(player.position.z, -ARENA_HALF, ARENA_HALF)
 	# Face camera direction (TPS shooter style)
 	player.rotation.y = cam_yaw + PI
 	var moving := Vector2(player.velocity.x, player.velocity.z).length() > 0.6
@@ -1179,7 +1414,7 @@ func _update_player(delta: float) -> void:
 func _update_bots(delta: float) -> void:
 	for i in range(bots.size()):
 		var b: Dictionary = bots[i]
-		if not b["alive"]:
+		if not b["alive"] or b.get("in_plane", false) or b.get("dropping", false):
 			continue
 		var node: Node3D = b["node"]
 		b["think"] = float(b["think"]) - delta

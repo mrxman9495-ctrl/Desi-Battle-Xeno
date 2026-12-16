@@ -11,9 +11,34 @@ func _init() -> void:
 	main._cycle_outfit()
 	main._on_play()
 	await process_frame
-	assert(main.state == "playing")
+	assert(main.state == "waiting") # spawn-island waiting lobby
 	assert(main.bots.size() == 19)
 	assert(main.loot.size() == 36)
+	for i in range(120): # 2 s wandering on the island
+		main._process(1.0 / 60.0)
+	main.phase_timer = 0.01
+	main._process(1.0 / 60.0)
+	assert(main.state == "plane")
+	assert(main.plane != null)
+	assert(main.player_in_plane)
+	for i in range(180): # 3 s of flight; early bots exit staggered
+		main._process(1.0 / 60.0)
+	var exited := 0
+	for b in main.bots:
+		if not b["in_plane"]:
+			exited += 1
+	assert(exited >= 3)
+	main._jump() # JUMP button -> parachute drop
+	assert(main.state == "playing")
+	assert(main.dropping)
+	for i in range(600): # plane finishes, all bots exit + land
+		main._process(1.0 / 60.0)
+	var still_in_plane := 0
+	for b in main.bots:
+		if b["in_plane"]:
+			still_in_plane += 1
+	assert(still_in_plane == 0)
+	main.player_hp = 100.0 # survive idle sim; bots shoot a stationary player
 	# Simulate ~6 seconds of gameplay
 	for i in range(360):
 		main._process(1.0 / 60.0)
@@ -44,5 +69,5 @@ func _init() -> void:
 	for i in range(140):
 		main._process(1.0 / 60.0)
 	assert(main.projectiles.is_empty())
-	print("SIM_TEST_OK state=", main.state, " alive_bots=", main._alive_bots(), " kills=", main.kills, " hp=", main.player_hp, " zone=", main.zone_radius)
+	print("SIM_TEST_OK state=", main.state, " exited_bots=", exited, " alive_bots=", main._alive_bots(), " kills=", main.kills, " hp=", main.player_hp, " zone=", main.zone_radius)
 	quit(0)

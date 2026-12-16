@@ -21,8 +21,12 @@
   with door gaps + furniture), school landmark, 2 watchtowers, brick walls, crate
   stacks, sandbag cover, paddy fields, river + bridge, pond, dense bamboo/trees,
   market stalls, haystacks, extra dirt roads, boundary fence. Procedural sky + fog.
-- **Drop intro**: parachute spawn — you glide down into the village (bots hold fire
-  until you land), steer with movement keys/joystick.
+- **Waiting lobby + plane drop**: PLAY puts you and all 19 bots on a floating
+  spawn island (free movement, 10 s countdown, SKIP button), then a procedural
+  plane flies across the village — camera follows the plane, tap **JUMP 🪂**
+  (or wait for auto-jump) to exit, then parachute-glide down steering with
+  movement keys/joystick. Bots exit the plane at staggered times and parachute
+  to their own spots; nobody shoots while dropping.
 - **Combat**: TPS camera, aim zoom (per-weapon), **5 weapons** — Desi Rifle,
   Gram Shotgun, Para SMG, Nodi Pistol, Haor Sniper (high damage, deep scope zoom) —
   reload, weapon switch (1–5/Q), tracers, hitmarker, **hit-direction indicator**,
